@@ -2,6 +2,8 @@
   'use strict';
   const W = 960, H = 540, FLOOR_TOP = 330, FEET_Y = 462, WORLD_W = 3200;
   const SPEED = 270, TALK_RANGE = 75;
+  // 老師巡邏：走路速度、追人速度（比學生慢一點，跑得掉）、視線距離、冷卻時間（秒）
+  const T_WALK = 75, T_RUN = 225, T_SIGHT = 260, T_CATCH = 55, T_COOL = 20, AMBUSH_BREAK = 5;
   const COIN_RIGHT = 50, COIN_WRONG = 15, QUESTIONS_PER_TEACHER = 5, PASS_SCORE = 3;
 
   const $ = (id) => document.getElementById(id);
@@ -45,6 +47,7 @@
         win:   [[523, 0, 0.12], [659, 0.12, 0.12], [784, 0.24, 0.12], [1047, 0.36, 0.12], [1319, 0.48, 0.35]],
         lose:  [[440, 0, 0.18, 'triangle'], [392, 0.18, 0.18, 'triangle'], [330, 0.36, 0.35, 'triangle']],
         click: [[800, 0, 0.04, 'triangle']],
+        alert: [[880, 0, 0.08, 'square'], [1175, 0.08, 0.14, 'square']],
       };
       const now = actx.currentTime;
       for (const [f, at, dur, type] of seqs[name] || []) {
@@ -119,7 +122,8 @@
       entities.push({ kind: 'student', data, x: STUDENT_X[i], home: STUDENT_X[i], facing: i % 2 ? -1 : 1, moving: false, seed: i * 1.7 });
     });
     for (const sub of SUBJECT_ORDER) {
-      entities.push({ kind: 'teacher', sub, data: TEACHERS[g][sub], x: TEACHER_X[sub], facing: -1, seed: SUBJECT_ORDER.indexOf(sub) });
+      entities.push({ kind: 'teacher', sub, data: TEACHERS[g][sub], x: TEACHER_X[sub], facing: -1, seed: SUBJECT_ORDER.indexOf(sub),
+        mode: 'patrol', goal: TEACHER_X[sub], wait: 1 + Math.random() * 2, cool: 0, alertT: 0, moving: false });
     }
     entities.push({ kind: 'door', x: PRINCIPAL_X });
   }
@@ -130,6 +134,8 @@
     if (state === 'hallway') {
       let dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
       if (dir !== 0) { player.targetX = null; player.pending = null; }
+      if (player.pending && player.pending.kind !== 'door') player.targetX = player.pending.x + (player.x < player.pending.x ? -45 : 45);
+      ambushBreak = Math.max(0, ambushBreak - dt);
       if (dir === 0 && player.targetX !== null) {
         const d = player.targetX - player.x;
         if (Math.abs(d) < 6) { player.targetX = null; } else dir = Math.sign(d);
@@ -167,8 +173,58 @@
         e.x = nx;
       }
     }
-    for (const e of entities) if (e.kind === 'teacher') e.facing = player.x > e.x ? 1 : -1;
+    for (const e of entities) if (e.kind === 'teacher') updateTeacher(e, dt);
     camX = clamp(player.x - W / 2, 0, WORLD_W - W);
+  }
+
+  // 老師：平常在走廊巡邏；還沒被打敗的老師看到學生就會衝過來挑戰
+  let ambushBreak = 0;
+  function updateTeacher(e, dt) {
+    const roaming = state === 'hallway' || state === 'title' || state === 'grades';
+    e.moving = false;
+    if (!roaming) return; // 對話、答題時大家都停下來
+    const dx = player.x - e.x, dist = Math.abs(dx);
+    if (state === 'hallway') {
+      e.cool = Math.max(0, e.cool - dt);
+      const canAmbush = !isBeaten(grade, e.sub) && e.cool <= 0 && ambushBreak <= 0;
+      if (e.mode === 'patrol' && canAmbush && dist < T_SIGHT) {
+        e.mode = 'alert'; e.alertT = 0.7; sfx('alert');
+      }
+    } else if (e.mode !== 'patrol') e.mode = 'patrol';
+
+    if (e.mode === 'alert') {
+      e.facing = dx > 0 ? 1 : -1;
+      e.alertT -= dt;
+      if (e.alertT <= 0) e.mode = 'chase';
+      return;
+    }
+    if (e.mode === 'chase') {
+      if (dist > T_SIGHT * 1.8) { e.mode = 'patrol'; e.cool = 6; e.wait = 1.5; return; } // 跟丟了
+      e.facing = dx > 0 ? 1 : -1;
+      if (dist < T_CATCH) { teacherAmbush(e); return; }
+      e.x += e.facing * T_RUN * dt; e.moving = true;
+      return;
+    }
+    // 巡邏
+    if (e.wait > 0) {
+      e.wait -= dt;
+      if (dist < 220 && state === 'hallway') e.facing = dx > 0 ? 1 : -1;
+      return;
+    }
+    const d = e.goal - e.x;
+    if (Math.abs(d) < 4) {
+      e.wait = 1 + Math.random() * 2.5;
+      e.goal = 260 + Math.random() * (WORLD_W - 560);
+      return;
+    }
+    e.facing = d > 0 ? 1 : -1;
+    e.x += e.facing * Math.min(Math.abs(d), T_WALK * dt); e.moving = true;
+  }
+
+  function teacherAmbush(e) {
+    e.mode = 'patrol'; e.cool = T_COOL; e.wait = 2;
+    player.targetX = null; player.pending = null;
+    openVs(e.sub, true);
   }
 
   function findTarget() {
@@ -195,15 +251,32 @@
         drawNameTag(e.x, FEET_Y - 124, e.data.name, '#fff', '#555');
       } else if (e.kind === 'teacher') {
         const beaten = isBeaten(grade, e.sub);
-        drawPerson(ctx, e.data, e.x, FEET_Y - 6, { t: time, facing: e.facing, subject: e.sub, blinkSeed: e.seed, mood: beaten ? 'happy' : null });
+        drawPerson(ctx, e.data, e.x, FEET_Y - 6, { t: time * (e.mode === 'chase' ? 1.6 : 1), moving: e.moving, facing: e.facing, subject: e.sub, blinkSeed: e.seed, mood: beaten ? 'happy' : null });
         const s = SUBJECTS[e.sub];
         drawNameTag(e.x, FEET_Y - 158, `${s.icon} ${s.name} ${e.data.name}${beaten ? ' ✔' : ''}`, s.color, '#fff');
+        if (state === 'hallway' && (e.mode === 'alert' || e.mode === 'chase')) drawAlert(e);
       }
     }
     // 玩家
     drawPerson(ctx, PLAYER_LOOKS[save.look], player.x, FEET_Y + 8, { t: time, moving: player.moving, facing: player.facing, blinkSeed: 0.7 });
     if (state === 'hallway' && target) drawPrompt(target);
     ctx.restore();
+  }
+
+  function drawAlert(e) {
+    const y = FEET_Y - 200 + (e.mode === 'alert' ? -Math.abs(Math.sin(time * 14)) * 8 : 0);
+    ctx.fillStyle = '#ff3b30';
+    ctx.beginPath(); ctx.arc(e.x, y, 17, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 24px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('!', e.x, y + 1);
+    if (e.mode === 'chase') { // 速度線
+      ctx.strokeStyle = 'rgba(80,80,80,.45)'; ctx.lineWidth = 3;
+      for (let i = 0; i < 3; i++) {
+        const lx = e.x - e.facing * (34 + i * 6), ly = FEET_Y - 90 + i * 22;
+        ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx - e.facing * 22, ly); ctx.stroke();
+      }
+    }
   }
 
   function drawNameTag(x, y, text, bg, fg) {
@@ -218,7 +291,7 @@
   function drawPrompt(e) {
     let label = '💬 對話';
     let y = FEET_Y - 162;
-    if (e.kind === 'teacher') { label = isBeaten(grade, e.sub) ? '⚔ 再挑戰' : '⚔ 挑戰'; y = FEET_Y - 190; }
+    if (e.kind === 'teacher') { label = isBeaten(grade, e.sub) ? '⚔ 再挑戰' : '⚔ 挑戰'; y = e.mode === 'patrol' ? FEET_Y - 190 : FEET_Y - 236; }
     if (e.kind === 'door') { label = '🚪 進入'; y = 58; }
     label = (isTouch ? '點 💬 ' : '按 E ') + label.replace(/^\S+ /, '');
     const bounce = Math.sin(time * 6) * 4;
@@ -460,7 +533,8 @@
     buildHallway(g);
     player.x = 140; player.facing = 1; player.targetX = null; player.pending = null;
     backToHall();
-    toast(isTouch ? '用 ◀ ▶ 移動，靠近老師或同學按 💬' : '← → 移動，靠近老師或同學按 E（也可以直接點他們）', 4000);
+    ambushBreak = 3;
+    toast('⚠ 老師會在走廊巡邏，被發現就會衝過來挑戰你！' + (isTouch ? '　◀ ▶ 移動、💬 互動' : '　← → 移動、E 互動'), 5000);
   }
 
   function backToHall() {
@@ -468,6 +542,7 @@
     keys.left = keys.right = false;
     showScreen(null); hide($('dialog'));
     updateHud();
+    ambushBreak = Math.max(ambushBreak, AMBUSH_BREAK);
   }
 
   // ---------- 互動 ----------
@@ -525,7 +600,7 @@
 
   // VS 畫面
   let vsSub = null;
-  function openVs(sub) {
+  function openVs(sub, ambush = false) {
     state = 'vs'; vsSub = sub;
     const t = TEACHERS[grade][sub], s = SUBJECTS[sub];
     showScreen('vs');
@@ -535,7 +610,8 @@
     const badge = $('vsSubject');
     badge.textContent = `${s.icon} ${GRADE_NAMES[grade]}年級 ${s.name}`; badge.style.background = s.color;
     const again = isBeaten(grade, sub) ? '（再挑戰一次也能拿金幣喔！）' : '';
-    $('vsIntro').textContent = `${t.name}：「${t.intro}」${again}`;
+    $('vsIntro').textContent = (ambush ? `⚡ ${t.name}衝過來攔住你了！` : '') + `${t.name}：「${t.intro}」${again}`;
+    $('btnVsLater').textContent = ambush ? '🏃 先溜走' : '等一下再來';
     // 重新觸發動畫
     document.querySelectorAll('#vs .vs-side, #vs .vs-text').forEach((el) => { el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; });
     sfx('start');
@@ -820,5 +896,6 @@
     get state() { return state; }, get grade() { return grade; }, get coins() { return save.coins; },
     get quiz() { return quiz; }, get player() { return player; }, get target() { return target; },
     entities: () => entities,
+    get ambushBreak() { return ambushBreak; },
   };
 })();
