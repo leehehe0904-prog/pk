@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>學生 VS 老師：校園問答大挑戰</title>
+<meta name="claude:search" content="一款 2D 校園問答遊戲：選擇國小一到六年級，在學校走廊上左右走動，遇到國語、數學、英文老師就進行五題問答對戰，也可以和走廊上的同學聊天。答對得 50 金幣、答錯得 15 金幣，打敗三位老師就能進入校長室通關。卡通風格的走廊、置物櫃和黑板答題畫面，類似教育益智闖關遊戲。">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv" width="960" height="540"></canvas>
+
+  <!-- 走廊 HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-left">
+      <span id="hudGrade" class="pill">一年級走廊</span>
+      <span id="hudProgress" class="pill"></span>
+    </div>
+    <div class="hud-right">
+      <span id="hudCoins" class="pill coin"><span class="cn"></span> 0</span>
+      <button id="btnMute" class="icon-btn" title="音效開關">🔊</button>
+      <button id="btnGrades" class="small-btn">🏫 換年級</button>
+    </div>
+  </div>
+  <div id="toast" class="hidden"></div>
+
+  <!-- 觸控按鈕 -->
+  <div id="touch" class="hidden">
+    <button id="tLeft" class="touch-btn">◀</button>
+    <button id="tRight" class="touch-btn">▶</button>
+    <button id="tAct" class="touch-btn act">💬</button>
+  </div>
+
+  <!-- 標題畫面 -->
+  <div id="title" class="screen dim">
+    <div class="title-box">
+      <div class="title-sub">校園問答大挑戰</div>
+      <h1><span class="t-stu">學生</span><span class="t-vs">VS</span><span class="t-tea">老師</span></h1>
+      <div class="look-pick">
+        <div class="look-label">選擇你的角色</div>
+        <div class="looks">
+          <button class="look" data-look="boy"><canvas width="90" height="110"></canvas><span>男生</span></button>
+          <button class="look" data-look="girl"><canvas width="90" height="110"></canvas><span>女生</span></button>
+        </div>
+      </div>
+      <button id="btnStart" class="big-btn">開始遊戲 ▶</button>
+      <div class="title-coins">目前金幣：<b id="titleCoins">0</b> <span class="cn"></span></div>
+      <div class="title-help">← → 或 A D 移動　｜　E 或 空白鍵 對話、挑戰　｜　也可以直接用滑鼠點角色</div>
+      <button id="btnReset" class="link-btn">清除進度</button>
+    </div>
+  </div>
+
+  <!-- 選年級 -->
+  <div id="grades" class="screen dim hidden">
+    <div class="panel">
+      <h2>🏫 選擇年級</h2>
+      <p class="panel-sub">每個年級有國語、數學、英文三位老師，打敗他們就能進入校長室！</p>
+      <div id="gradeGrid" class="grade-grid"></div>
+      <div class="row">
+        <button id="btnGradesBack" class="small-btn">◀ 回標題</button>
+        <span class="pill coin" id="gradesCoins"><span class="cn"></span> 0</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 對話框 -->
+  <div id="dialog" class="hidden">
+    <canvas id="dlgPortrait" width="110" height="120"></canvas>
+    <div class="dlg-body">
+      <div id="dlgName" class="dlg-name"></div>
+      <div id="dlgText" class="dlg-text"></div>
+      <div class="dlg-hint">▶ 點一下或按 E 繼續</div>
+    </div>
+  </div>
+
+  <!-- VS 畫面 -->
+  <div id="vs" class="screen dim hidden">
+    <div class="vs-wrap">
+      <div class="vs-side left">
+        <canvas id="vsPlayer" width="200" height="230"></canvas>
+        <div class="vs-name">你</div>
+      </div>
+      <div class="vs-mid">
+        <div class="vs-text">VS</div>
+        <div id="vsSubject" class="subject-badge"></div>
+      </div>
+      <div class="vs-side right">
+        <canvas id="vsTeacher" width="200" height="230"></canvas>
+        <div id="vsTeacherName" class="vs-name"></div>
+      </div>
+    </div>
+    <div id="vsIntro" class="speech"></div>
+    <div class="vs-rule">共 5 題　答對 <span class="cn"></span>+50　答錯 <span class="cn"></span>+15　答對 3 題以上就能打敗老師！</div>
+    <div class="row center">
+      <button id="btnVsLater" class="small-btn">等一下再來</button>
+      <button id="btnVsStart" class="big-btn">開始挑戰！</button>
+    </div>
+  </div>
+
+  <!-- 答題畫面 -->
+  <div id="quiz" class="screen hidden">
+    <div class="quiz-top">
+      <canvas id="quizTeacher" width="70" height="80"></canvas>
+      <div class="quiz-who">
+        <div id="quizName" class="quiz-name"></div>
+        <div id="quizDots" class="dots"></div>
+      </div>
+      <div class="quiz-coins">
+        <div class="pill coin" id="quizCoins"><span class="cn"></span> 0</div>
+        <div class="round-earn">本回合 +<b id="quizEarn">0</b></div>
+      </div>
+    </div>
+    <div class="quiz-card">
+      <div id="quizNum" class="quiz-num"></div>
+      <div id="quizQ" class="quiz-q"></div>
+    </div>
+    <div id="quizOpts" class="quiz-opts"></div>
+    <div id="quizFill" class="quiz-fill hidden">
+      <input id="fillInput" type="text" inputmode="decimal" autocomplete="off" placeholder="輸入答案">
+      <button id="fillOk" class="big-btn">確定</button>
+    </div>
+    <div id="quizFb" class="quiz-fb hidden">
+      <div id="fbText" class="fb-text"></div>
+      <button id="btnNext" class="big-btn">下一題 ▶</button>
+    </div>
+  </div>
+
+  <!-- 結算 -->
+  <div id="result" class="screen dim hidden">
+    <div class="panel result-panel">
+      <h2 id="resTitle"></h2>
+      <div id="resStars" class="stars"></div>
+      <div id="resScore" class="res-score"></div>
+      <div id="resCoins" class="res-coins"></div>
+      <div class="res-teacher">
+        <canvas id="resPortrait" width="110" height="125"></canvas>
+        <div id="resLine" class="speech"></div>
+      </div>
+      <div class="row center">
+        <button id="btnRetry" class="small-btn">🔁 再挑戰一次</button>
+        <button id="btnBack" class="big-btn">回到走廊 ▶</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 年級通關 -->
+  <div id="clear" class="screen dim hidden">
+    <div class="panel clear-panel">
+      <div class="clear-emoji">🎉🏆🎉</div>
+      <h2 id="clearTitle"></h2>
+      <p id="clearText"></p>
+      <div class="res-coins">目前金幣：<b id="clearCoins">0</b> <span class="cn"></span></div>
+      <div class="row center">
+        <button id="btnClearHall" class="small-btn">留在走廊</button>
+        <button id="btnClearNext" class="big-btn">選其他年級 ▶</button>
+      </div>
+    </div>
+    <div id="confetti"></div>
+  </div>
+</div>
+
+<script src="js/questions.js"></script>
+<script src="js/characters.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
