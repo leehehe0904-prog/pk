@@ -97,6 +97,9 @@ h1 { font-size: 64px; line-height: 1.15; margin: 4px 0 8px; }
 .grade-card .g-subs span.done { background: #d3f9d8; color: #2b8a3e; }
 .grade-card .g-stars { font-size: 15px; color: #e8590c; font-weight: bold; }
 .grade-card.cleared { border-color: #ffc107; background: #fffbe6; }
+.grade-card.current { border-color: #ff9f43; box-shadow: 0 5px 0 #f0742b; }
+.grade-card.locked { opacity: .5; filter: grayscale(.9); cursor: not-allowed; }
+.grade-card.locked:hover { transform: none; }
 
 /* ---------- 對話 ---------- */
 #dialog {

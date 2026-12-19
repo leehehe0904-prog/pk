@@ -25,6 +25,10 @@
   function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* 忽略 */ } }
   const isBeaten = (g, sub) => (save.beaten[g] || []).includes(sub);
   const beatenCount = (g) => SUBJECT_ORDER.filter((s) => isBeaten(g, s)).length;
+  // 升級制：一年級一開始就能玩，之後要打敗前一個年級的三位老師才會解鎖
+  const isUnlocked = (g) => g === 1 || beatenCount(g - 1) === 3;
+  const allCleared = () => beatenCount(6) === 3;
+  function currentGrade() { for (let g = 1; g <= 6; g++) if (beatenCount(g) < 3) return g; return 6; }
   function markBeaten(g, sub) {
     if (!save.beaten[g]) save.beaten[g] = [];
     if (!save.beaten[g].includes(sub)) save.beaten[g].push(sub);
@@ -502,6 +506,7 @@
     player.x = 140;
     showScreen('title'); hide($('dialog'));
     refreshLooks(); setCoinsText();
+    $('btnStart').textContent = allCleared() ? '開始遊戲（已畢業）▶' : `開始遊戲（${GRADE_NAMES[currentGrade()]}年級）▶`;
   }
 
   function refreshLooks() {
@@ -518,11 +523,13 @@
     for (let g = 1; g <= 6; g++) {
       const n = beatenCount(g);
       const card = document.createElement('button');
-      card.className = 'grade-card' + (n === 3 ? ' cleared' : '');
+      const open = isUnlocked(g);
+      card.className = 'grade-card' + (n === 3 ? ' cleared' : '') + (open ? '' : ' locked') + (open && n < 3 ? ' current' : '');
+      card.disabled = !open;
       card.innerHTML = `<div class="g-title">${GRADE_NAMES[g]}年級</div>
         <div class="g-subs">${SUBJECT_ORDER.map((s) => `<span class="${isBeaten(g, s) ? 'done' : ''}">${SUBJECTS[s].icon}${SUBJECTS[s].name}${isBeaten(g, s) ? '✔' : ''}</span>`).join('')}</div>
-        <div class="g-stars">${n === 3 ? '🏆 已通關！' : `⭐ ${n} / 3`}</div>`;
-      card.addEventListener('click', () => { sfx('click'); enterHallway(g); });
+        <div class="g-stars">${!open ? `🔒 先通過${GRADE_NAMES[g - 1]}年級` : n === 3 ? '🏆 已通關！' : `⭐ ${n} / 3　目前年級`}</div>`;
+      card.addEventListener('click', () => { if (!isUnlocked(g)) return; sfx('click'); enterHallway(g); });
       grid.appendChild(card);
     }
     setCoinsText();
@@ -556,7 +563,7 @@
     } else if (e.kind === 'door') {
       if (beatenCount(grade) === 3) { openClear(); return; }
       const left = SUBJECT_ORDER.filter((s) => !isBeaten(grade, s)).map((s) => `${SUBJECTS[s].name}老師`);
-      startDialog(null, '校長室', ['門鎖住了……🔒', `還要打敗：${left.join('、')}，才能進入校長室喔！`]);
+      startDialog(null, '校長室', ['門鎖住了……🔒', `還要打敗：${left.join('、')}，才能升上${grade < 6 ? GRADE_NAMES[grade + 1] + '年級' : '畢業'}喔！`]);
     }
   }
 
@@ -728,6 +735,9 @@
     if (quiz.idx >= quiz.qs.length) finishQuiz(); else renderQuestion();
   }
 
+  let promoteNext = false;
+  function afterResult() { if (promoteNext) { promoteNext = false; openClear(); } else backToHall(); }
+
   function finishQuiz() {
     const passed = quiz.correct >= PASS_SCORE;
     const firstWin = passed && !isBeaten(grade, quiz.sub);
@@ -743,9 +753,9 @@
     $('resLine').textContent = `${quiz.teacher.name}：「${lines[Math.floor(Math.random() * lines.length)]}」`;
     drawPortrait($('resPortrait'), quiz.teacher, { facing: -1, mood: passed ? 'sad' : 'happy', bust: true });
     sfx(passed ? 'win' : 'lose');
-    if (firstWin && beatenCount(grade) === 3) {
-      $('resLine').textContent += '　🏫 三位老師都被你打敗了，快去走廊盡頭的校長室！';
-    }
+    promoteNext = firstWin && beatenCount(grade) === 3;
+    $('btnBack').textContent = promoteNext ? (grade < 6 ? '🎉 升級！▶' : '🎓 畢業典禮 ▶') : '回到走廊 ▶';
+    if (promoteNext) $('resLine').textContent += grade < 6 ? `　三位老師都被你打敗了，你可以升上${GRADE_NAMES[grade + 1]}年級囉！` : '　三位老師都被你打敗了，你要畢業囉！';
   }
 
   function flyCoin(fromEl, toEl, text, done) {
@@ -765,8 +775,13 @@
   function openClear() {
     state = 'clear';
     showScreen('clear');
-    $('clearTitle').textContent = `恭喜！${GRADE_NAMES[grade]}年級全部通過！`;
-    $('clearText').innerHTML = `校長：「你打敗了國語、數學、英文三位老師，<br>真是一位認真又聰明的好學生！」`;
+    const grad = grade === 6;
+    $('clearEmoji').textContent = grad ? '🎓🏆🎓' : '🎉🏆🎉';
+    $('clearTitle').textContent = grad ? '恭喜畢業！' : `升級！你現在是${GRADE_NAMES[grade + 1]}年級了！`;
+    $('clearText').innerHTML = grad
+      ? '校長：「你打敗了一到六年級所有的老師，<br>恭喜你從我們學校畢業，真是了不起的好學生！」'
+      : `校長：「你打敗了${GRADE_NAMES[grade]}年級的國語、數學、英文老師，<br>從今天起，你就是${GRADE_NAMES[grade + 1]}年級的學生了！」`;
+    $('btnClearNext').textContent = grad ? '複習其他年級 ▶' : `前往${GRADE_NAMES[grade + 1]}年級走廊 ▶`;
     setCoinsText();
     sfx('win');
     const box = $('confetti'); box.innerHTML = '';
@@ -806,14 +821,14 @@
         if (quiz.answered) nextQuestion(); else if (q.type === 'fill') answerFill();
       }
     } else if (state === 'result') {
-      if (k === 'Enter' || k === ' ') { ev.preventDefault(); if (!ev.repeat) backToHall(); }
+      if (k === 'Enter' || k === ' ') { ev.preventDefault(); if (!ev.repeat) afterResult(); }
     } else if (state === 'title') {
-      if (k === 'Enter') { ev.preventDefault(); goGrades(); }
+      if (k === 'Enter') { ev.preventDefault(); $('btnStart').click(); }
     } else if (state === 'grades') {
-      if (/^[1-6]$/.test(k)) enterHallway(Number(k));
+      if (/^[1-6]$/.test(k) && isUnlocked(Number(k))) enterHallway(Number(k));
       else if (k === 'Escape') goTitle();
     } else if (state === 'clear') {
-      if (k === 'Enter') { ev.preventDefault(); goGrades(); }
+      if (k === 'Enter') { ev.preventDefault(); clearNext(); }
     }
   });
   document.addEventListener('keyup', (ev) => {
@@ -856,7 +871,7 @@
   $('tAct').addEventListener('pointerdown', (e) => { e.preventDefault(); if (state === 'hallway') interact(target); });
 
   // 按鈕
-  $('btnStart').addEventListener('click', () => { sfx('start'); goGrades(); });
+  $('btnStart').addEventListener('click', () => { sfx('start'); if (allCleared()) goGrades(); else enterHallway(currentGrade()); });
   // 清除進度：按兩次才會真的清除
   let resetArmed = null;
   $('btnReset').addEventListener('click', () => {
@@ -882,10 +897,11 @@
   $('btnVsLater').addEventListener('click', () => { sfx('click'); backToHall(); });
   $('fillOk').addEventListener('click', answerFill);
   $('btnNext').addEventListener('click', nextQuestion);
-  $('btnBack').addEventListener('click', () => { sfx('click'); backToHall(); });
+  $('btnBack').addEventListener('click', () => { sfx('click'); afterResult(); });
   $('btnRetry').addEventListener('click', () => { sfx('click'); openVs(quiz.sub); });
   $('btnClearHall').addEventListener('click', () => { sfx('click'); backToHall(); });
-  $('btnClearNext').addEventListener('click', () => { sfx('click'); goGrades(); });
+  $('btnClearNext').addEventListener('click', clearNext);
+  function clearNext() { sfx('click'); if (grade < 6) enterHallway(grade + 1); else goGrades(); }
 
   // 開始
   goTitle();
@@ -897,5 +913,6 @@
     get quiz() { return quiz; }, get player() { return player; }, get target() { return target; },
     entities: () => entities,
     get ambushBreak() { return ambushBreak; },
+    get currentGrade() { return currentGrade(); },
   };
 })();
